@@ -2,6 +2,13 @@
 
 from importlib import metadata
 
+from langchain_azure_storage.document_loaders import (
+    AzureBlobStorageLoader,
+    AzureFilesLoader,
+)
+
+__all__ = ["AzureBlobStorageLoader", "AzureFilesLoader"]
+
 try:
     __version__ = metadata.version(__package__)
 except metadata.PackageNotFoundError:

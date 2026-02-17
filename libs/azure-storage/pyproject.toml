@@ -24,6 +24,7 @@ classifiers = [
 dependencies = [
     "azure-identity~=1.25",
     "azure-storage-blob[aio]~=12.26",
+    "azure-storage-file-share[aio]>=12.0,<13.0",
     "langchain-core~=1.0",
 ]
 

@@ -1,18 +1,24 @@
 import os
-from typing import Callable, Iterator, Optional, Union
+from typing import Any, Callable, Iterator, Optional, Union
 
 import pytest
 from azure.identity import DefaultAzureCredential
 from azure.storage.blob import BlobServiceClient, ContainerClient
+from azure.storage.fileshare import ShareServiceClient
 from langchain_core.documents.base import Document
 
-from langchain_azure_storage.document_loaders import AzureBlobStorageLoader
+from langchain_azure_storage.document_loaders import (
+    AzureBlobStorageLoader,
+    AzureFilesLoader,
+)
 from tests.utils import (
     CustomCSVLoader,
     get_datalake_test_blobs,
     get_expected_documents,
+    get_expected_file_documents,
     get_first_column_csv_loader,
     get_test_blobs,
+    get_test_files,
 )
 
 
@@ -220,3 +226,175 @@ class TestDataLakeDirectoryFiltering:
             get_datalake_test_blobs(), datalake_account_url, container_name
         )
         assert [doc async for doc in loader.alazy_load()] == expected_documents_list
+
+
+# ============================================================================
+# Azure Files Loader Integration Tests
+# ============================================================================
+
+
+@pytest.fixture(scope="session")
+def files_account_url() -> str:
+    account_url = os.getenv("AZURE_FILES_ACCOUNT_URL")
+    if account_url is None:
+        raise ValueError(
+            "AZURE_FILES_ACCOUNT_URL environment variable must be set for "
+            "integration tests."
+        )
+    return account_url
+
+
+@pytest.fixture(scope="session")
+def files_share_name() -> str:
+    return "document-loader-tests"
+
+
+@pytest.fixture(scope="session")
+def share_service_client(files_account_url: str) -> ShareServiceClient:
+    return ShareServiceClient(
+        account_url=files_account_url, credential=DefaultAzureCredential()
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def share_client(
+    share_service_client: ShareServiceClient, files_share_name: str
+) -> Iterator[ShareServiceClient]:
+    share_client = share_service_client.get_share_client(files_share_name)
+    share_client.create_share()
+    yield share_client
+    share_client.delete_share()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def upload_files_to_share(
+    share_service_client: ShareServiceClient,
+    files_share_name: str,
+) -> None:
+    share_client = share_service_client.get_share_client(files_share_name)
+    for file in get_test_files():
+        # Create directory if needed
+        file_path = file["file_path"]
+        if "/" in file_path:
+            directory_path = file_path.rsplit("/", 1)[0]
+            directory_client = share_client.get_directory_client(directory_path)
+            if not directory_client.exists():
+                directory_client.create_directory()
+
+        file_client = share_client.get_file_client(file_path)
+        file_client.upload_file(file["file_content"])
+
+
+@pytest.fixture
+def create_azure_files_loader_integration(
+    files_account_url: str, files_share_name: str
+) -> Callable[..., AzureFilesLoader]:
+    def _create_azure_files_loader(**kwargs: Any) -> AzureFilesLoader:
+        return AzureFilesLoader(
+            files_account_url,
+            files_share_name,
+            **kwargs,
+        )
+
+    return _create_azure_files_loader
+
+
+@pytest.mark.parametrize(
+    "file_paths,directory_path",
+    [
+        ([], None),
+        (None, None),
+        (None, "directory"),
+        ("directory/test_file.txt", None),
+        (["directory/test_file.txt", "json_file.json", "csv_file.csv"], None),
+    ],
+)
+def test_files_lazy_load(
+    file_paths: Optional[Union[str, list[str]]],
+    directory_path: Optional[str],
+    files_account_url: str,
+    files_share_name: str,
+    create_azure_files_loader_integration: Callable[..., AzureFilesLoader],
+) -> None:
+    loader = create_azure_files_loader_integration(
+        file_paths=file_paths, directory_path=directory_path
+    )
+    expected_documents_list = get_expected_file_documents(
+        get_test_files(file_paths, directory_path), files_account_url, files_share_name
+    )
+    assert list(loader.lazy_load()) == expected_documents_list
+
+
+def test_files_lazy_load_with_loader_factory(
+    create_azure_files_loader_integration: Callable[..., AzureFilesLoader],
+    expected_custom_csv_file_documents: list[Document],
+) -> None:
+    loader = create_azure_files_loader_integration(
+        file_paths="csv_file.csv",
+        loader_factory=CustomCSVLoader,
+    )
+    assert list(loader.lazy_load()) == expected_custom_csv_file_documents
+
+
+def test_files_lazy_load_with_loader_factory_configurations(
+    create_azure_files_loader_integration: Callable[..., AzureFilesLoader],
+    expected_custom_csv_file_documents_with_columns: list[Document],
+) -> None:
+    loader = create_azure_files_loader_integration(
+        file_paths="csv_file.csv",
+        loader_factory=get_first_column_csv_loader,
+    )
+    assert list(loader.lazy_load()) == expected_custom_csv_file_documents_with_columns
+
+
+@pytest.mark.parametrize(
+    "file_paths,directory_path",
+    [
+        ([], None),
+        (None, None),
+        (None, "directory"),
+        ("directory/test_file.txt", None),
+        (["directory/test_file.txt", "json_file.json", "csv_file.csv"], None),
+    ],
+)
+async def test_files_alazy_load(
+    file_paths: Optional[Union[str, list[str]]],
+    directory_path: Optional[str],
+    files_account_url: str,
+    files_share_name: str,
+    create_azure_files_loader_integration: Callable[..., AzureFilesLoader],
+) -> None:
+    loader = create_azure_files_loader_integration(
+        file_paths=file_paths, directory_path=directory_path
+    )
+    expected_documents_list = get_expected_file_documents(
+        get_test_files(file_paths, directory_path), files_account_url, files_share_name
+    )
+    assert [doc async for doc in loader.alazy_load()] == expected_documents_list
+
+
+async def test_files_alazy_load_with_loader_factory(
+    create_azure_files_loader_integration: Callable[..., AzureFilesLoader],
+    expected_custom_csv_file_documents: list[Document],
+) -> None:
+    loader = create_azure_files_loader_integration(
+        file_paths="csv_file.csv",
+        loader_factory=CustomCSVLoader,
+    )
+    assert [
+        doc async for doc in loader.alazy_load()
+    ] == expected_custom_csv_file_documents
+
+
+async def test_files_alazy_load_with_loader_factory_configurations(
+    create_azure_files_loader_integration: Callable[..., AzureFilesLoader],
+    expected_custom_csv_file_documents_with_columns: list[Document],
+) -> None:
+    loader = create_azure_files_loader_integration(
+        file_paths="csv_file.csv",
+        loader_factory=get_first_column_csv_loader,
+    )
+    assert [
+        doc async for doc in loader.alazy_load()
+    ] == expected_custom_csv_file_documents_with_columns
+

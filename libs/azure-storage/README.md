@@ -2,6 +2,7 @@
 
 This package contains the LangChain integrations for [Azure Storage](https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction). Currently, it includes:
 - [Document loader support for Azure Blob Storage](#azure-blob-storage-document-loader-usage)
+- [Document loader support for Azure Files](#azure-files-document-loader-usage)
 
 > [!NOTE]
 > This package is in Public Preview. For more information, see [Supplemental Terms of Use for Microsoft Azure Previews](https://azure.microsoft.com/support/legal/preview-supplemental-terms/).
@@ -140,6 +141,135 @@ loader = AzureBlobStorageLoader(
 
 for doc in loader.lazy_load():
     print(doc.page_content)
+```
+
+## Azure Files Document Loader Usage
+
+[Azure Files](https://learn.microsoft.com/en-us/azure/storage/files/storage-files-introduction) provides fully managed file shares in the cloud that are accessible via SMB and REST protocols. This makes it ideal for team collaboration, hybrid cloud scenarios, and applications that require shared file access.
+
+The `AzureFilesLoader` downloads file content from Azure Files shares and parses it as UTF-8 by default. Like the Blob Storage loader, [parsing customization](#customizing-file-content-parsing-1) is available to handle various file types.
+
+### Differences between Azure Blob Storage and Azure Files
+
+| Feature | Azure Blob Storage | Azure Files |
+|---------|-------------------|-------------|
+| Protocol | REST only | SMB/NFS + REST |
+| Use Case | Object storage for unstructured data | File shares for applications |
+| Access | REST API | Mount as network drive + REST API |
+| Best For | Cloud-native apps, backups, analytics | Team collaboration, hybrid cloud, lift-and-shift |
+
+### Load from file share
+
+Below shows how to load documents from all files in a given share in Azure Files:
+
+```python
+from langchain_azure_storage.document_loaders import AzureFilesLoader
+
+loader = AzureFilesLoader(
+    account_url="https://<my-storage-account-name>.file.core.windows.net",
+    share_name="<my-share-name>",
+)
+
+for doc in loader.lazy_load():
+    print(doc.page_content)  # Prints content of each file in UTF-8 encoding.
+```
+
+### Load from a directory in file share
+
+The example below shows how to load documents from files in a specific directory within a share:
+
+```python
+from langchain_azure_storage.document_loaders import AzureFilesLoader
+
+loader = AzureFilesLoader(
+    account_url="https://<my-storage-account-name>.file.core.windows.net",
+    share_name="<my-share-name>",
+    directory_path="documents/reports",
+    recursive=True,  # Load from subdirectories as well
+)
+
+for doc in loader.lazy_load():
+    print(doc.page_content)
+```
+
+### Load specific files by path
+
+The example below shows how to load documents from a list of specific files in Azure Files:
+
+```python
+from langchain_azure_storage.document_loaders import AzureFilesLoader
+
+loader = AzureFilesLoader(
+    account_url="https://<my-storage-account-name>.file.core.windows.net",
+    share_name="<my-share-name>",
+    file_paths=["reports/Q1-2024.pdf", "reports/Q2-2024.pdf", "summary.docx"],
+)
+
+for doc in loader.lazy_load():
+    print(doc.page_content)
+```
+
+### Filter files by extension
+
+The example below shows how to load only specific file types using extension filtering:
+
+```python
+from langchain_azure_storage.document_loaders import AzureFilesLoader
+
+loader = AzureFilesLoader(
+    account_url="https://<my-storage-account-name>.file.core.windows.net",
+    share_name="<my-share-name>",
+    directory_path="documents",
+    file_extensions=[".pdf", ".docx"],  # Only load PDF and DOCX files
+    recursive=True,
+)
+
+for doc in loader.lazy_load():
+    print(doc.page_content)
+```
+
+### Customizing file content parsing
+
+Like Azure Blob Storage, you can provide a `loader_factory` to customize how files are parsed:
+
+```python
+from langchain_azure_storage.document_loaders import AzureFilesLoader
+from langchain_community.document_loaders import PyPDFLoader
+
+loader = AzureFilesLoader(
+    account_url="https://<my-storage-account-name>.file.core.windows.net",
+    share_name="<my-share-name>",
+    directory_path="documents",
+    file_extensions=[".pdf"],
+    loader_factory=PyPDFLoader,
+)
+
+for doc in loader.lazy_load():
+    print(doc.page_content)  # Prints content of each PDF page as a separate document
+```
+
+### Override default credentials for Azure Files
+
+Authentication works the same as for Blob Storage:
+
+```python
+from azure.core.credentials import AzureSasCredential
+from azure.identity import ManagedIdentityCredential
+from langchain_azure_storage.document_loaders import AzureFilesLoader
+
+# Override with SAS token
+loader = AzureFilesLoader(
+    account_url="https://<my-storage-account-name>.file.core.windows.net",
+    share_name="<my-share-name>",
+    credential=AzureSasCredential("<sas-token>")
+)
+
+# Override with managed identity
+loader = AzureFilesLoader(
+    account_url="https://<my-storage-account-name>.file.core.windows.net",
+    share_name="<my-share-name>",
+    credential=ManagedIdentityCredential()
+)
 ```
 
 ## Migrating from LangChain Community Azure Storage Document Loaders
